@@ -89,6 +89,8 @@ final class VirtualScreen {
     private let sizes: [ScreenSize]
     private(set) var physical: CGDirectDisplayID = 0
     private(set) var size: ScreenSize
+    /// Where the monitor sat in the arrangement before mirroring began.
+    private var home: CGRect = .zero
 
     var id: CGDirectDisplayID { display?.displayID ?? 0 }
     var isMirroring: Bool { physical != 0 }
@@ -142,7 +144,7 @@ final class VirtualScreen {
             let r = CGDisplayCopyDisplayMode(physical)?.refreshRate ?? 0
             return r > 0 ? r : 60
         }()
-        let origin = CGDisplayBounds(physical).origin
+        let home = CGDisplayBounds(physical)
 
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 1
@@ -153,10 +155,12 @@ final class VirtualScreen {
         let vid = display.displayID
         try Self.configure { cfg in
             CGConfigureDisplayWithDisplayMode(cfg, vid, mode, nil)
-            CGConfigureDisplayOrigin(cfg, vid, Int32(origin.x), Int32(origin.y))
             CGConfigureDisplayMirrorOfDisplay(cfg, physical, vid)
         }
         self.physical = physical
+        self.home = home
+        // macOS picks its own spot for a new mirror set, so position it afterwards.
+        try placeAtHome()
     }
 
     /// Switches to another size while mirroring.
@@ -165,13 +169,17 @@ final class VirtualScreen {
         let mode = try waitForMode(newSize, timeout: 2)
         try Self.configure { cfg in CGConfigureDisplayWithDisplayMode(cfg, display.displayID, mode, nil) }
         size = newSize
+        try placeAtHome()
     }
 
     /// Ends mirroring and removes the virtual display. Safe to call more than once.
     func stop() {
         if physical != 0 {
             let p = physical
+            let h = home
             try? Self.configure { cfg in CGConfigureDisplayMirrorOfDisplay(cfg, p, kCGNullDirectDisplay) }
+            // Put the monitor back where it was.
+            try? Self.configure { cfg in CGConfigureDisplayOrigin(cfg, p, Int32(h.minX), Int32(h.minY)) }
             physical = 0
         }
         display = nil
@@ -180,6 +188,17 @@ final class VirtualScreen {
     var currentModeDescription: String { DisplayInfo.describe(CGDisplayCopyDisplayMode(id)) }
 
     // MARK: helpers
+
+    /// Moves the mirror set to where the monitor was. When the new size is larger, the
+    /// edge facing the main display stays put: a monitor left of or above the main
+    /// display grows away from it rather than over it.
+    private func placeAtHome() throws {
+        let vid = id
+        let w = CGFloat(size.width), h = CGFloat(size.height)
+        let x = home.maxX <= 0 ? home.maxX - w : home.minX
+        let y = home.maxY <= 0 ? home.maxY - h : home.minY
+        try Self.configure { cfg in CGConfigureDisplayOrigin(cfg, vid, Int32(x), Int32(y)) }
+    }
 
     private func waitForMode(_ target: ScreenSize, timeout: TimeInterval) throws -> CGDisplayMode {
         let vid = id
