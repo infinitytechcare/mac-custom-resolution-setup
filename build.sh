@@ -22,6 +22,10 @@ swiftc "${FLAGS[@]}" Shared/VirtualScreen.swift App/main.swift \
   -framework AppKit -framework ServiceManagement -o "$APP/Contents/MacOS/VDisplay"
 cp App/Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP" >/dev/null
+# Keep the build copy out of Launchpad/Spotlight app lists, so only the installed
+# /Applications copy shows up there.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -u "$APP" 2>/dev/null || true
 echo "Built $APP"
 
 if [[ "${1:-}" == "install" ]]; then
